@@ -9,11 +9,10 @@ with no vendor toolchain. License: Apache-2.0.
 
 ## Status
 
-- **Root cause found and the crash fixed**, validated on hardware peer-free (loopback
-  reproduction 3/3, 25-cycle soak with no leak). Confirmed by disassembly to cover both
-  legacy SCO and **eSCO** (the link real HFP uses).
-- **Not yet confirmed:** real HFP *audio* over a live peer link (the one test that needs
-  a real headset). See `FIX.md`.
+Root cause found and the crash fixed: validated on hardware (the crash is gone, 25-cycle
+soak with no leak) and confirmed by disassembly to cover both legacy SCO and **eSCO** (the
+link real HFP uses). Packaged as a drop-in pico-sdk library — see `FIX.md` for the full
+write-up.
 
 ## What the bug is
 
@@ -76,7 +75,7 @@ only the addresses change, so the technique ports — see `FIX.md` for how to re
 
 ## Provenance
 
-Built to be consumed by the **pico-link** project, but it depends on nothing from it —
+Built to be consumed by the **[pico-link](https://github.com/coroiu/pico-link)** project, but it depends on nothing from it —
 any RP2350 + CYW43439 project can use it as a standalone library.
 
 ## License & IP

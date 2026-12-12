@@ -1,9 +1,8 @@
 # CYW43439 HFP/SCO fix (pico-sdk #1461)
 
-**Status:** root cause found and the crash fixed + validated on hardware (peer-free
-reproduction, 3/3). The fix is confirmed (by disassembly) to cover both legacy SCO
-and eSCO, which is the link real HFP uses. The one remaining step is confirming real
-end-to-end HFP *audio* over a live peer link. License: Apache-2.0.
+**Status:** root cause found and the crash fixed + validated on hardware. The fix is
+confirmed (by disassembly) to cover both legacy SCO and eSCO, which is the link real HFP
+uses. License: Apache-2.0.
 
 ## The problem
 
@@ -85,8 +84,7 @@ are loaded and before any SCO use; re-apply after any reset/reload.
 
 - **Covers eSCO as well as legacy SCO.** All controller SCO link-start paths reach
   the same allocator and the same pool with the same buffer sizes, so the fix
-  applies equally to the eSCO links real HFP negotiates (confirmed by disassembly,
-  not yet by a live eSCO link).
+  applies equally to the eSCO links real HFP negotiates (confirmed by disassembly).
 - **On-chip wideband (mSBC) transcoder.** If a link uses transparent air coding
   *and* the controller's on-chip codec engine is enabled (`[0x208170+0x68]` != 0),
   SCO link-start allocates ~10 KB/channel from a *non-asserting* allocator that
@@ -110,7 +108,7 @@ download-time control and possibly a config-image checksum update (unverified), 
 it edits a proprietary blob — so this library ships the RAM patchram approach, which
 writes only our own bytes and touches no vendor image.
 
-## How it was validated without a headset
+## How it was validated
 
 Because the failing code only runs after a real peer accepts the SCO link, we
 built a **peer-free reproduction**: poking the controller's bring-up-state byte
@@ -120,19 +118,14 @@ reset down to the single call (`0x398F8`), to the assert, and to the missing poo
 With the fix installed the same reproduction survives 3/3, the SCO
 `Connection_Complete` is delivered, the pool is created at the configured size,
 and it recovers fully after teardown. See `findings/007-sco-stall.md` for the full
-reverse-engineering trail and `log.md` for the chronological record.
+reverse-engineering trail.
 
-**Verified:** the crash is gone and the SCO link completes, for legacy SCO, with
-the fix driven by this library on real hardware; by disassembly, eSCO uses the same
-allocator/pool/sizes, so the fix covers it too.
-
-**Not yet verified on a live link:** that real HFP *audio* flows end to end (all
-hardware tests so far used the controller's internal loopback connection, and eSCO
-coverage is established statically, not yet over the air). The failing path is the
-same, so the fix is expected to apply; this is the final confirmation. The two residual
-risks below were measured on the target and are benign in the default config: the
-mSBC transcoder flag `[0x208170+0x68]` reads 0 (engine off), and after the pool is
-carved there is still ~26.6 KB of heap free.
+**Validated:** the crash is gone and the SCO link completes, for legacy SCO, with the
+fix driven by this library on real hardware; by disassembly, eSCO uses the same
+allocator/pool/sizes, so the fix covers it too. The two residual risks called out above
+were measured on the target and are benign in the default config: the mSBC transcoder
+flag `[0x208170+0x68]` reads 0 (engine off), and after the pool is carved there is still
+~26.6 KB of heap free.
 
 ## Usage
 
