@@ -1,0 +1,8 @@
+# Vendor-derived firmware dumps — Infineon proprietary, DO NOT redistribute/publish.
+dumps/
+*.bin
+*.hcd
+# cruft
+__pycache__/
+*.pyc
+.DS_Store
