@@ -20,4 +20,6 @@ add_executable(app main.c)
 target_include_directories(app PRIVATE ${CMAKE_CURRENT_LIST_DIR})   # btstack_config.h
 target_link_libraries(app PRIVATE pico_stdlib pico_cyw43_arch_threadsafe_background
                       pico_btstack_cyw43 pico_btstack_classic cyw43439_bt_sco)
+pico_enable_stdio_usb(app 1)
+target_compile_definitions(app PRIVATE PICO_STDIO_USB_CONNECTION_WITHOUT_DTR=1)   # console readable without a terminal
 pico_add_extra_outputs(app)

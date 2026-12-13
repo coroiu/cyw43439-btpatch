@@ -53,7 +53,7 @@ has no BT driver and will not link. BT-only apps without lwIP also need `add_com
 Keep `CYW43439_BT_SCO_FIX_CYW43` OFF with this target (the cyw43 binding is already part of it; the old STATIC
 `cyw43439_bt_sco_fix` is `EXCLUDE_FROM_ALL`). `CYW43_THREAD_ENTER/EXIT` is recursive, so wrapping calls is harmless
 when you are already on the async context. A complete, buildable consumer (CMakeLists + `main.c`, tested with pico-sdk 2.1.1 via both `add_subdirectory` and
-`FetchContent`) is in `examples/minimal/`.
+`FetchContent`) is in `examples/minimal/`: it shows the full lifecycle (apply at `HCI_STATE_WORKING`, 1 Hz `poll` with reset callback, stats, log callback). It compiles; it has not been run on a board.
 
 or fetch it at configure time:
 
