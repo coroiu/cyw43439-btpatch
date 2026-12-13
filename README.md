@@ -61,7 +61,7 @@ or fetch it at configure time:
 include(FetchContent)
 FetchContent_Declare(cyw43439_btpatch
     GIT_REPOSITORY https://github.com/coroiu/cyw43439-btpatch.git
-    GIT_TAG v0.3.2)
+    GIT_TAG v0.3.3)
 FetchContent_MakeAvailable(cyw43439_btpatch)
 target_link_libraries(your_target PRIVATE pico_cyw43_arch_threadsafe_background cyw43439_bt_sco)
 ```
@@ -85,7 +85,14 @@ first SCO link, from the cyw43 async context (inside `CYW43_THREAD_ENTER/EXIT` o
 no lock). Re-apply after any BT-core reset (or call `cyw43439_bt_sco_poll_cyw43()` at ~1 Hz, which detects the reset,
 re-applies, clears the stats and optionally calls your callback). Applying while live is a no-op returning OK. Use
 `cyw43439_sco_fix_result_str()` for log text and `cyw43439_bt_sco_probe_cyw43()` to distinguish "unsupported firmware"
-from "not applied" / "applied". Healthy `hooks_mask` from `cyw43439_bt_sco_hci_read_diag_cyw43()` is `CYW43439_SCO_HOOKS_MASK_FULL` (0xBF). `poll` is
+from "not applied" / "applied". **Not ready vs. no hooks:** before the first `HCI_STATE_WORKING` (or while HCI is powered off) the BT window reads as
+garbage. `poll` then returns `NOT_READY` (and stays armed, so it recovers when the core returns), `apply*` returns
+`ERR_NOT_READY` without writing, `probe` returns `CORE_DOWN`, and `read_stats`/`read_diag` set `valid = false` with zeroed
+fields. `valid == true && active == false` means the core is up but the hooks are gone (reset). `debug_force_reset`
+returns the probe state afterwards. `cyw43439_bt_sco_set_log_level(1)` makes the log callback also report successes
+(`hci:tx installed`, `reset detected: patch re-applied`). A host-side logic test is in `tests/host_test.c`.
+
+Healthy `hooks_mask` from `cyw43439_bt_sco_hci_read_diag_cyw43()` is `CYW43439_SCO_HOOKS_MASK_FULL` (0xBF). `poll` is
 cheap (18 backplane reads, no writes) and safe in A2DP/idle too. To test recovery without a real reset, call
 `cyw43439_bt_sco_debug_force_reset_cyw43()` (debug only, no SCO link up; it clears the patchram enable bits, which is what a
 reset leaves, but is not a real core reset) and expect the next `poll` to return `RESET_RECOVERED`. Failures can be named per
