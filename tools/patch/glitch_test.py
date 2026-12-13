@@ -9,7 +9,11 @@ c = h.Con()
 def stat():
     l = [x for x in c.cmd("STAT", 1.0).splitlines() if x.startswith("STAT")]
     return l[0] if l else "-"
+def mstat():
+    l = [x for x in c.cmd("MSTAT", 0.8).splitlines() if x.startswith("MSTAT")]
+    return dict(kv.split("=") for kv in l[-1].split()[1:]) if l else {}
 c.cmd("BTWR d6c10 " + "00" * 32, 0.4)
+m0 = mstat()
 c.cmd("TXTONE 1", 0.2); c.cmd("TXEN 1", 0.2); t0 = time.time(); print("TONE ON", flush=True)
 def rd(addr, n):
     o = c.cmd("BTRD %x %d" % (addr, n), 0.3); l = [x for x in o.splitlines() if "BTRD %x" % addr in x]
@@ -24,4 +28,8 @@ while time.time() - t0 < secs:
 o = c.cmd("BTRD d6c10 32", 1.0); l = [x for x in o.splitlines() if "BTRD d6c10" in x]
 b = bytes(int(x, 16) for x in l[0].split("=")[1].split()); v = struct.unpack_from("<8I", b)
 print("COUNTERS tx_ring_overflow=%d tx_underrun=%d mic_skipped=%d mic_alloc_fail=%d" % (v[0], v[1], v[2], v[3]), flush=True)
+m1 = mstat()
+if m0 and m1:
+    d = {k: int(m1[k]) - int(m0[k]) for k in ("good", "zero", "bad", "pcm", "enc_short")}
+    print("MSBC good=%d bad(PLC)=%d zero=%d pcm=%d enc_short=%d peak=%s" % (d["good"], d["bad"], d["zero"], d["pcm"], d["enc_short"], m1["peak"]), flush=True)
 c.cmd("TXTONE 0", 0.3); print("TONE OFF", flush=True)

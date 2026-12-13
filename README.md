@@ -14,13 +14,17 @@ Two layers, both in the library:
 1. **Crash fix** (`FIX.md`): the SCO buffer pool is never created, so SCO setup panics the controller.
    Fixed; validated on hardware, legacy SCO and eSCO.
 2. **Voice over HCI** (`SCO-OVER-HCI.md`): with the crash gone, the vendor firmware still rejects
-   host->controller SCO packets (Hardware_Error) and never delivers voice to the host. Five more hooks make
+   host->controller SCO packets (Hardware_Error) and never delivers voice to the host. Six more hooks make
    the controller's own SCO plumbing work, so **a real HFP call carries audio in both directions over
-   plain HCI SCO packets** (microphone and playback), with correct flow control.
+   plain HCI SCO packets** (microphone and playback), with correct flow control, for **CVSD and
+   transparent mSBC (wideband)**.
 
-Verified end to end on a Pimoroni Pico Plus 2 W against a Sony WH-1000XM3 (CVSD eSCO): mic frames flow
-without loss, playback is pop-free by ear and its glitch counters read zero overflows. Not verified:
-mSBC/wideband, multiple simultaneous SCO links, other headsets. Details and limits in `SCO-OVER-HCI.md`.
+Verified end to end on a Pimoroni Pico Plus 2 W against a Sony WH-1000XM3. CVSD: mic frames flow without
+loss, playback is pop-free by ear and its glitch counters read zero overflows. mSBC: BTstack's decoder
+saw 0 bad (PLC) frames over 20 s runs at exactly 133 frames/s with a tone being sent the other way, no
+controller reset (5 of 5 runs; 1 PLC frame in the longest set), the on-chip codec engine stays off. Not
+verified: mSBC playback by ear, multiple simultaneous SCO links, other headsets, an intermittent
+controller reset seen once in 15 early CVSD runs. Details and limits in `SCO-OVER-HCI.md`.
 
 ## What the bug is
 
@@ -37,8 +41,11 @@ pico-sdk / cyw43 project. Vendor it as a submodule:
 
 ```cmake
 add_subdirectory(path/to/cyw43439-btpatch/src)
-target_link_libraries(your_target cyw43439_bt_sco_fix)
+target_link_libraries(your_target PRIVATE pico_cyw43_arch_threadsafe_background cyw43439_bt_sco)
 ```
+
+`cyw43439_bt_sco` is an INTERFACE target: its sources compile inside *your* target, so `cyw43_ll.h` resolves
+from your own cyw43 link (the older STATIC `cyw43439_bt_sco_fix` target is still there for the portable core).
 
 or fetch it at configure time:
 
@@ -46,9 +53,9 @@ or fetch it at configure time:
 include(FetchContent)
 FetchContent_Declare(cyw43439_btpatch
     GIT_REPOSITORY https://github.com/coroiu/cyw43439-btpatch.git
-    GIT_TAG v0.2.0)
+    GIT_TAG v0.3.0)
 FetchContent_MakeAvailable(cyw43439_btpatch)
-target_link_libraries(your_target cyw43439_bt_sco_fix)
+target_link_libraries(your_target PRIVATE pico_cyw43_arch_threadsafe_background cyw43439_bt_sco)
 ```
 
 Then, from the cyw43 async context, after BT init and before any SCO use:
@@ -62,11 +69,13 @@ cyw43439_bt_sco_apply_all_cyw43(&cyw43_state.cyw43_ll, CYW43439_SCO_POOL_DEFAULT
 ```
 
 For voice you also need BTstack's SCO-over-HCI settings (`ENABLE_SCO_OVER_HCI`, 120-byte host SCO
-buffers, CVSD voice setting `0x60`) and a packet pump driven by `HCI_EVENT_SCO_CAN_SEND_NOW`; see
+buffers, voice setting `0x60` CVSD / `0x63` mSBC) and a packet pump driven by `HCI_EVENT_SCO_CAN_SEND_NOW`; see
 `SCO-OVER-HCI.md` and `firmware/` for a working reference.
 
 The patch lives in BT-core RAM, so re-apply it after any BT-core reset or firmware
-re-download. A portable core (`cyw43439_bt_sco_fix_apply`, bring your own backplane
+re-download (applying again while it is live is a harmless no-op). The controller can reset itself
+without telling the host; `cyw43439_bt_sco_hci_read_stats_cyw43()` reports `active == false` after
+that, plus glitch counters (playback overflow/underrun, mic frames skipped) - see `SCO-OVER-HCI.md`. A portable core (`cyw43439_bt_sco_fix_apply`, bring your own backplane
 word accessors) is available for non-pico-sdk hosts.
 
 ## Why it targets one firmware build

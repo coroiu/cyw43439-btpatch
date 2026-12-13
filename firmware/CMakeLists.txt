@@ -12,9 +12,8 @@ add_compile_definitions(
     PICO_STDIO_USB_CONNECTION_WITHOUT_DTR=1
 )
 
-set(CYW43439_BT_SCO_FIX_CYW43 ON)
+# the INTERFACE target cyw43439_bt_sco compiles the cyw43 binding in this target; no separate STATIC library needed
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../src cyw43439_bt_sco_fix_build)
-target_link_libraries(cyw43439_bt_sco_fix PUBLIC pico_cyw43_arch_threadsafe_background) # cyw43_ll.h include resolution
 add_executable(btpatch_harness main.c sdk_patch_stubs.c)
 target_include_directories(btpatch_harness PRIVATE ${CMAKE_CURRENT_LIST_DIR}) # btstack_config.h
 target_link_libraries(btpatch_harness PRIVATE
@@ -23,7 +22,9 @@ target_link_libraries(btpatch_harness PRIVATE
     pico_cyw43_arch_threadsafe_background
     pico_btstack_cyw43
     pico_btstack_classic
-    cyw43439_bt_sco_fix
+    pico_btstack_sbc_encoder
+    pico_btstack_sbc_decoder
+    cyw43439_bt_sco
 )
 target_link_options(btpatch_harness PRIVATE -Wl,--wrap=hci_send_cmd)
 # USB CDC console, readable without a host terminal asserting DTR.

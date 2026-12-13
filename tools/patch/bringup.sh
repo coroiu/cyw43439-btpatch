@@ -5,7 +5,7 @@ export BT_PID=${BT_PID:-0x0009}
 for try in 1 2 3 4; do
   python3 $D/cmd.py 3 "RESET" >/dev/null 2>&1; sleep 6
   python3 $D/cmd.py 12 "SLC $ADDR" >/dev/null
-  python3 $D/cmd.py 8 "AUDIO cvsd" | grep -q "up=1" || { echo "try $try: no audio"; continue; }
+  python3 $D/cmd.py 8 "AUDIO ${CODEC:-cvsd}" | grep -q "up=1" || { echo "try $try: no audio"; continue; }
   sleep 2
   R=$(python3 $D/cmd.py 2 "STAT" | grep STAT | sed 's/.*rx_pkts=\([0-9]*\).*/\1/')
   if [ "${R:-0}" -gt 100 ]; then echo "bringup OK (try $try, rx_pkts=$R)"; exit 0; fi
