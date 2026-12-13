@@ -50,7 +50,9 @@ from your own cyw43 link (the older STATIC `cyw43439_bt_sco_fix` target is still
 
 (Use a Bluetooth-capable cyw43 arch such as `pico_cyw43_arch_threadsafe_background` with `pico_btstack_cyw43`; `pico_cyw43_arch_none`
 has no BT driver and will not link. BT-only apps without lwIP also need `add_compile_definitions(CYW43_LWIP=0)`.)
-A complete, buildable consumer (CMakeLists + `main.c`, tested with pico-sdk 2.1.1 via both `add_subdirectory` and
+Keep `CYW43439_BT_SCO_FIX_CYW43` OFF with this target (the cyw43 binding is already part of it; the old STATIC
+`cyw43439_bt_sco_fix` is `EXCLUDE_FROM_ALL`). `CYW43_THREAD_ENTER/EXIT` is recursive, so wrapping calls is harmless
+when you are already on the async context. A complete, buildable consumer (CMakeLists + `main.c`, tested with pico-sdk 2.1.1 via both `add_subdirectory` and
 `FetchContent`) is in `examples/minimal/`.
 
 or fetch it at configure time:
@@ -59,7 +61,7 @@ or fetch it at configure time:
 include(FetchContent)
 FetchContent_Declare(cyw43439_btpatch
     GIT_REPOSITORY https://github.com/coroiu/cyw43439-btpatch.git
-    GIT_TAG v0.3.1)
+    GIT_TAG v0.3.2)
 FetchContent_MakeAvailable(cyw43439_btpatch)
 target_link_libraries(your_target PRIVATE pico_cyw43_arch_threadsafe_background cyw43439_bt_sco)
 ```
@@ -83,7 +85,11 @@ first SCO link, from the cyw43 async context (inside `CYW43_THREAD_ENTER/EXIT` o
 no lock). Re-apply after any BT-core reset (or call `cyw43439_bt_sco_poll_cyw43()` at ~1 Hz, which detects the reset,
 re-applies, clears the stats and optionally calls your callback). Applying while live is a no-op returning OK. Use
 `cyw43439_sco_fix_result_str()` for log text and `cyw43439_bt_sco_probe_cyw43()` to distinguish "unsupported firmware"
-from "not applied" / "applied". `CYW43439_BTPATCH_VERSION` and `cyw43439_btpatch_version()` give the version.
+from "not applied" / "applied". Healthy `hooks_mask` from `cyw43439_bt_sco_hci_read_diag_cyw43()` is `CYW43439_SCO_HOOKS_MASK_FULL` (0xBF). `poll` is
+cheap (18 backplane reads, no writes) and safe in A2DP/idle too. To test recovery without a real reset, call
+`cyw43439_bt_sco_debug_force_reset_cyw43()` (debug only, no SCO link up; it clears the patchram enable bits, which is what a
+reset leaves, but is not a real core reset) and expect the next `poll` to return `RESET_RECOVERED`. Failures can be named per
+hook via `cyw43439_bt_sco_set_log_callback()`. `CYW43439_BTPATCH_VERSION` and `cyw43439_btpatch_version()` give the version.
 
 The patch lives in BT-core RAM, so re-apply it after any BT-core reset or firmware
 re-download (applying again while it is live is a harmless no-op). The controller can reset itself
