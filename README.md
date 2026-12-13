@@ -61,7 +61,7 @@ or fetch it at configure time:
 include(FetchContent)
 FetchContent_Declare(cyw43439_btpatch
     GIT_REPOSITORY https://github.com/coroiu/cyw43439-btpatch.git
-    GIT_TAG v0.3.3)
+    GIT_TAG v0.3.4)
 FetchContent_MakeAvailable(cyw43439_btpatch)
 target_link_libraries(your_target PRIVATE pico_cyw43_arch_threadsafe_background cyw43439_bt_sco)
 ```
@@ -85,7 +85,13 @@ first SCO link, from the cyw43 async context (inside `CYW43_THREAD_ENTER/EXIT` o
 no lock). Re-apply after any BT-core reset (or call `cyw43439_bt_sco_poll_cyw43()` at ~1 Hz, which detects the reset,
 re-applies, clears the stats and optionally calls your callback). Applying while live is a no-op returning OK. Use
 `cyw43439_sco_fix_result_str()` for log text and `cyw43439_bt_sco_probe_cyw43()` to distinguish "unsupported firmware"
-from "not applied" / "applied". **Not ready vs. no hooks:** before the first `HCI_STATE_WORKING` (or while HCI is powered off) the BT window reads as
+from "not applied" / "applied". **Only call after the first `HCI_STATE_WORKING`.** Any backplane access (apply, probe, poll, stats, diag, `core_ready`) between
+`cyw43_arch_init()` and the first BT power-on hard-faults (UsageFault, then a watchdog boot loop; measured by a consumer): the
+cyw43 bus is not usable yet, so the not-ready results below cannot guard that window - use your own HCI-up flag. After
+first power-on, BTstack `HCI_POWER_OFF/ON` does *not* reset the BT core and the patch survives it, so `poll`'s recovery is for a
+genuine controller crash (the rare silent reset) or a chip power toggle, not for HCI power cycling.
+
+**Not ready vs. no hooks (after first power-on):** before the first `HCI_STATE_WORKING` (or while HCI is powered off) the BT window reads as
 garbage. `poll` then returns `NOT_READY` (and stays armed, so it recovers when the core returns), `apply*` returns
 `ERR_NOT_READY` without writing, `probe` returns `CORE_DOWN`, and `read_stats`/`read_diag` set `valid = false` with zeroed
 fields. `valid == true && active == false` means the core is up but the hooks are gone (reset). `debug_force_reset`

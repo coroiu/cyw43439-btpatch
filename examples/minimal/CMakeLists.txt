@@ -12,7 +12,7 @@ add_compile_definitions(CYW43_LWIP=0)          # BT-only app, no lwIP
 include(FetchContent)
 FetchContent_Declare(cyw43439_btpatch
     GIT_REPOSITORY https://github.com/coroiu/cyw43439-btpatch.git
-    GIT_TAG v0.3.3)
+    GIT_TAG v0.3.4)
 FetchContent_MakeAvailable(cyw43439_btpatch)
 # (or: add_subdirectory(path/to/cyw43439-btpatch) )
 
