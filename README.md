@@ -110,6 +110,13 @@ without telling the host; `cyw43439_bt_sco_hci_read_stats_cyw43()` reports `acti
 that, plus glitch counters (playback overflow/underrun, mic frames skipped) - see `SCO-OVER-HCI.md`. A portable core (`cyw43439_bt_sco_fix_apply`, bring your own backplane
 word accessors) is available for non-pico-sdk hosts.
 
+## Why it is not a `.hcd` rampatch
+
+Other Broadcom/Infineon rampatches are `.hcd` files sent as HCI vendor commands during bring-up. pico-sdk has no hook for that on
+the CYW43439 (it downloads the BT firmware over the backplane), and the running firmware rejects `Write_RAM`/`Read_RAM`
+(status 0x12) and `Launch_RAM` (0x0C). So this library patches over the backplane after bring-up; see the section of the same
+name in `SCO-OVER-HCI.md`.
+
 ## Why it targets one firmware build
 
 The patches are sets of absolute addresses inside Infineon's BT-core firmware image — the

@@ -177,6 +177,22 @@ paced by `HCI_EVENT_SCO_CAN_SEND_NOW` (about 267 packets/s for full-rate playbac
   and are unvalidated.
 * Underruns: 0 to ~40 per 20 s run (a start-up transient while the playback ring first fills), 0 overflows.
 
+## Why this is not a `.hcd` rampatch
+
+Other Broadcom/Infineon rampatches are `.hcd` files: HCI vendor commands (`Write_RAM` 0xFC4C, then `Launch_RAM` 0xFC4E) that the host
+sends during controller bring-up. That route is not available here:
+
+* **pico-sdk has no hook for it.** On the CYW43439 the SDK downloads the BT firmware over the SDIO backplane
+  (`cybt_fw_download()`), not over HCI, and its BTstack chipset driver leaves `init`/`next_command` empty, so there is no
+  init-script stage to plug a patch into.
+* **The running firmware rejects the commands.** Tested on hardware after bring-up: `Write_RAM` and `Read_RAM` (0xFC4D) return
+  status 0x12 (invalid parameters) for every address (patch RAM, SRAM, 0) and length tried, and `Launch_RAM` returns 0x0C
+  (command disallowed). The opcodes are recognised but refused, which looks like the minidriver-only (download-mode)
+  command set. That is an inference; it was not tested during the firmware download itself, which the SDK does not expose.
+
+So this library patches over the backplane, after the BT core is running (hence the ordering contract above), and the patch is
+re-applied after a controller reset.
+
 ## Porting to another firmware build
 
 Nothing here is firmware-independent: each hook sits at an absolute ROM address and the stubs call ROM
