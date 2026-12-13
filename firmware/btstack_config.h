@@ -5,6 +5,7 @@
 #define ENABLE_CLASSIC
 #endif
 #define ENABLE_LOG_ERROR
+#define ENABLE_LOG_INFO
 #define ENABLE_PRINTF_HEXDUMP
 #define HAVE_EMBEDDED_TIME_MS
 #define HAVE_ASSERT

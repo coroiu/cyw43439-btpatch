@@ -5,15 +5,17 @@ project(btpatch_harness C CXX ASM)
 set(CMAKE_C_STANDARD 11)
 pico_sdk_init()
 
-# Global defines: BT only (no lwip), 48KB stack (cyw43 BT fw load overflowed 8-16KB).
+# Global defines: BT only (no lwip), 48KB stack (cyw43 BT fw load overflowed 8-16KB in an earlier project).
 add_compile_definitions(
     CYW43_LWIP=0
     PICO_STACK_SIZE=0xC000
     PICO_STDIO_USB_CONNECTION_WITHOUT_DTR=1
 )
 
+set(CYW43439_BT_SCO_FIX_CYW43 ON)
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../src cyw43439_bt_sco_fix_build)
-add_executable(btpatch_harness main.c)
+target_link_libraries(cyw43439_bt_sco_fix PUBLIC pico_cyw43_arch_threadsafe_background) # cyw43_ll.h include resolution
+add_executable(btpatch_harness main.c sdk_patch_stubs.c)
 target_include_directories(btpatch_harness PRIVATE ${CMAKE_CURRENT_LIST_DIR}) # btstack_config.h
 target_link_libraries(btpatch_harness PRIVATE
     pico_stdlib

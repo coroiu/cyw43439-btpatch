@@ -7,6 +7,8 @@
 #include "hci_transport.h"
 #include "pico/btstack_hci_transport_cyw43.h"
 #include <stdio.h>
+#include "hci_dump.h"
+#include "hci_dump_embedded_stdout.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
@@ -148,10 +150,61 @@ static uint32_t trigger_sco_in_btstack(void *ctx) {
     return 0;
 }
 
+// ---- E2E mic capture (SCO RX -> RAM -> CDC) + SCO TX tone ----
+#ifndef BTPATCH_AUTOFIX
+#define BTPATCH_AUTOFIX 1   // apply the SCO fix at HCI_STATE_WORKING (build with 0 for the unpatched A/B)
+#endif
+#define REC_MAX (192u * 1024u)
+static uint8_t s_rec[REC_MAX];
+static volatile uint32_t s_rec_n;                 // bytes captured
+static volatile bool s_rec_on;
+static volatile uint32_t s_rec_pkts, s_rec_bad;   // SCO packets seen while recording / with non-OK status flags
+static volatile uint32_t s_rec_nz;                // payload bytes != 0
+static volatile hci_con_handle_t s_sco = HCI_CON_HANDLE_INVALID;
+static volatile int s_audio_codec;                // negotiated codec (1=CVSD 2=mSBC)
+static volatile bool s_audio_up;
+static volatile bool s_tx_tone;
+static volatile uint32_t s_cs_events, s_ncp_total;
+static volatile bool s_tx_en = false;  // TXEN 0: never send SCO frames (isolates RX)
+static volatile uint32_t s_tx_pkts, s_tx_err;
+static uint32_t s_tone_ph;
+static volatile bool s_ev_audio_est, s_ev_audio_fail;
+
+static uint32_t kick_cb(void *c) { (void)c; hci_request_sco_can_send_now_event(); return 0; }
+static void sco_tx_frame(void) {
+    if (!s_audio_up || s_sco == HCI_CON_HANDLE_INVALID || !s_tx_en) return;
+    int plen = hci_get_sco_packet_length_for_connection(s_sco);
+    if (plen <= 3 || plen > 3 + 255) { s_tx_err++; return; }
+    uint16_t len = (uint16_t)(plen - 3);
+    hci_reserve_packet_buffer();
+    uint8_t *pk = hci_get_outgoing_packet_buffer();
+    for (uint16_t i = 0; i + 1 < len; i += 2) {   // 440 Hz, 8 kHz 16-bit LE (CVSD voice setting 0x60)
+        s_tone_ph += 440u * 65536u / 8000u;
+        int16_t v = (int16_t)(600.0f * ((s_tone_ph & 0xFFFF) < 0x8000 ? ((float)(s_tone_ph & 0x7FFF) / 0x4000 - 1.0f) : (1.0f - (float)(s_tone_ph & 0x7FFF) / 0x4000)));
+        if (!s_tx_tone) v = 0;
+        pk[3 + i] = (uint8_t)v; pk[3 + i + 1] = (uint8_t)((uint16_t)v >> 8);
+    }
+    little_endian_store_16(pk, 0, s_sco);
+    pk[2] = (uint8_t)len;
+    if (hci_send_sco_packet_buffer(plen) == ERROR_CODE_SUCCESS) s_tx_pkts++; else s_tx_err++;
+    hci_request_sco_can_send_now_event();
+}
+
 static void hci_handler(uint8_t type, uint16_t channel, uint8_t *packet, uint16_t size) {
     (void)channel; (void)size;
     if (type == HCI_SCO_DATA_PACKET) {
         s_sco_pkts++; s_sco_bytes += size;
+        if (s_rec_on && size > 3) {
+            uint32_t len = packet[2];
+            if (len > size - 3u) len = size - 3u;
+            s_rec_pkts++;
+            if (((packet[1] >> 4) & 3u) != 0) s_rec_bad++;
+            if (s_rec_n + len <= REC_MAX) {
+                memcpy(s_rec + s_rec_n, packet + 3, len);
+                s_rec_n += len;
+                for (uint32_t i = 0; i < len; i++) if (packet[3 + i]) s_rec_nz++;
+            } else s_rec_on = false;
+        }
         if (s_sco_pkts <= 24) { char hx[24 * 3 + 1]; int n = size > 4 + 20 ? 24 : (int)size; tohex(packet, n, hx);
             printf("SCO RX pkt#%lu size=%u h=%04x : %s\r\n", (unsigned long)s_sco_pkts, size, (unsigned)(little_endian_read_16(packet, 0) & 0x0fff), hx); }
         return;
@@ -181,11 +234,38 @@ static void hci_handler(uint8_t type, uint16_t channel, uint8_t *packet, uint16_
     }
     if (ev == 0x0e && little_endian_read_16(packet, 3) == 0xFC1C)
         printf("EV CMD_COMPLETE 0xFC1C status=0x%02x\r\n", packet[5]);
-    if (ev != 0x6e && ev != 0x13 && ev != 0x0e) printf("ev %02x\r\n", ev);
+    if (ev == 0x0e && little_endian_read_16(packet, 3) == 0x1005)
+        printf("EV CC read_buffer_size status=0x%02x acl_len=%u sco_len=%u acl_num=%u sco_num=%u\r\n", packet[5], little_endian_read_16(packet, 6), packet[8], little_endian_read_16(packet, 9), little_endian_read_16(packet, 11));
+    if (ev == 0x2c) {
+        printf("EV SYNC_CONN_COMPLETE detail:"); for (int i = 0; i < packet[1] + 2 && i < 24; i++) printf(" %02x", packet[i]); printf("\r\n");
+    }
+    if (ev == 0x10) printf("EV HARDWARE_ERROR code=0x%02x\r\n", packet[2]);
+    if (ev == 0x13 && s_audio_up) {
+        for (int i = 0; i < packet[2]; i++) {
+            uint16_t h = little_endian_read_16(packet, 3 + 2 * i), n = little_endian_read_16(packet, 3 + 2 * packet[2] + 2 * i);
+            if (h == s_sco) { s_ncp_total += n; static uint32_t ncp; ncp = s_ncp_total; if ((ncp & 31) == 1) printf("EV NCP sco completed_total=%lu\r\n", (unsigned long)ncp); }
+        }
+    }
+    if (ev != 0x6e && ev != 0x6f && ev != 0x13 && ev != 0x0e) printf("ev %02x\r\n", ev);
     switch (ev) {
     case BTSTACK_EVENT_STATE:
         s_working = btstack_event_state_get_state(packet) == HCI_STATE_WORKING;
-        if (s_working) printf("BT: HCI_STATE_WORKING\r\n");
+        if (s_working) {
+            printf("BT: HCI_STATE_WORKING\r\n");
+#if BTPATCH_AUTOFIX
+            cyw43439_sco_fix_result_t fr;
+            CYW43_THREAD_ENTER
+            fr = cyw43439_bt_sco_apply_all_cyw43(&cyw43_state.cyw43_ll, CYW43439_SCO_POOL_DEFAULT);
+            CYW43_THREAD_EXIT
+            printf("AUTOFIX result=%d\r\n", (int)fr);
+#else
+            printf("AUTOFIX disabled (unpatched build)\r\n");
+#endif
+        }
+        break;
+    case HCI_EVENT_SCO_CAN_SEND_NOW:
+        s_cs_events++;
+        sco_tx_frame();
         break;
     case GAP_EVENT_INQUIRY_RESULT: {
         bd_addr_t a;
@@ -257,8 +337,15 @@ static void hci_handler(uint8_t type, uint16_t channel, uint8_t *packet, uint16_
             break;
         case HFP_SUBEVENT_AUDIO_CONNECTION_ESTABLISHED:
             printf("HFP AUDIO established status=0x%02x\r\n", hfp_subevent_audio_connection_established_get_status(packet));
+            if (hfp_subevent_audio_connection_established_get_status(packet) == 0) {
+                s_sco = hfp_subevent_audio_connection_established_get_sco_handle(packet);
+                s_audio_codec = hfp_subevent_audio_connection_established_get_negotiated_codec(packet);
+                s_audio_up = true; s_ev_audio_est = true;
+                printf("HFP AUDIO up sco=0x%04x codec=%d\r\n", s_sco, s_audio_codec);
+                hci_request_sco_can_send_now_event();
+            } else s_ev_audio_fail = true;
             break;
-        case HFP_SUBEVENT_AUDIO_CONNECTION_RELEASED: printf("HFP AUDIO released\r\n"); break;
+        case HFP_SUBEVENT_AUDIO_CONNECTION_RELEASED: printf("HFP AUDIO released\r\n"); s_audio_up = false; s_sco = HCI_CON_HANDLE_INVALID; break;
         case HFP_SUBEVENT_SERVICE_LEVEL_CONNECTION_RELEASED: printf("HFP SLC released\r\n"); s_slc_up = false; break;
         default: break;
         }
@@ -947,7 +1034,7 @@ static int s_tx_len, s_tx_frame, s_tx_rc;
 static uint32_t scotx_cb(void *ctx) {
     (void)ctx;
     uint8_t *p = s_txbuf + 4;
-    p[0] = 0x01; p[1] = 0x00; p[2] = (uint8_t)s_tx_len;
+    uint16_t hh = (s_sco != 0xffff && s_sco != 0) ? s_sco : 1; p[0] = hh & 0xff; p[1] = (hh >> 8) & 0x0f; p[2] = (uint8_t)s_tx_len;
     p[3] = (uint8_t)s_tx_frame;
     for (int i = 1; i < s_tx_len; i++) p[3 + i] = (uint8_t)i;
     s_tx_rc = hci_transport_cyw43_instance()->send_packet(HCI_SCO_DATA_PACKET, p, 3 + s_tx_len);
@@ -968,7 +1055,113 @@ static void cmd_scotx(const char *args) {
     sleep_ms(300);
     printf("SCOTX done sent=%d rx_delta=%lu\r\n", cnt, (unsigned long)(s_sco_pkts - before));
 }
+
+// ---- E2E commands ----
+static bool s_audio_wide;
+static uint32_t audio_open_cb(void *ctx) {
+    (void)ctx;
+    static const uint8_t wide[] = {HFP_CODEC_CVSD, HFP_CODEC_MSBC};
+    static const uint8_t narrow[] = {HFP_CODEC_CVSD};
+    hfp_ag_init_codecs(s_audio_wide ? 2 : 1, s_audio_wide ? wide : narrow);
+    hfp_connection_t *c = get_hfp_connection_context_for_acl_handle(s_acl, HFP_ROLE_AG);
+    if (c && c->codecs_state != HFP_CODECS_IDLE && c->remote_codecs_nr > 0) c->codecs_state = HFP_CODECS_RECEIVED_LIST;
+    uint8_t st = hfp_ag_establish_audio_connection(s_acl);
+    printf("AUDIO establish (%s) status=0x%02x\r\n", s_audio_wide ? "mSBC pref" : "CVSD only", st);
+    return 0;
+}
+static uint32_t audio_close_cb(void *ctx) { (void)ctx; printf("AUDIO release rc=0x%02x\r\n", hfp_ag_release_audio_connection(s_acl)); return 0; }
+static void cmd_audio(const char *args) {
+    if (!s_slc_up) { printf("AUDIO: SLC not up\r\n"); return; }
+    s_audio_wide = strstr(args, "msbc") != NULL;
+    s_ev_audio_est = s_ev_audio_fail = false;
+    async_context_execute_sync(cyw43_arch_async_context(), audio_open_cb, NULL);
+    for (int i = 0; i < 100 && !s_ev_audio_est && !s_ev_audio_fail; i++) sleep_ms(100);
+    printf("AUDIO result up=%d codec=%d fail=%d\r\n", (int)s_audio_up, s_audio_codec, (int)s_ev_audio_fail);
+}
+// REC <ms>: capture SCO RX payload for <ms> into RAM, report stats (RECDUMP prints it)
+static void cmd_rec(const char *args) {
+    int ms = atoi(args);
+    if (ms < 100 || ms > 12000) { printf("REC usage <100..12000 ms>\r\n"); return; }
+    s_rec_n = 0; s_rec_pkts = s_rec_bad = s_rec_nz = 0; s_tx_pkts = s_tx_err = 0; s_sco_pkts = 0;
+    s_rec_on = true;
+    sleep_ms(ms);
+    s_rec_on = false;
+    printf("REC done bytes=%lu pkts=%lu bad=%lu nonzero=%lu audio_up=%d tx_pkts=%lu tx_err=%lu\r\n",
+           (unsigned long)s_rec_n, (unsigned long)s_rec_pkts, (unsigned long)s_rec_bad, (unsigned long)s_rec_nz,
+           (int)s_audio_up, (unsigned long)s_tx_pkts, (unsigned long)s_tx_err);
+}
+static void cmd_recdump(void) {
+    printf("RECDUMP begin bytes=%lu codec=%d\r\n", (unsigned long)s_rec_n, s_audio_codec);
+    for (uint32_t o = 0; o < s_rec_n; o += 48) {
+        uint32_t n = s_rec_n - o < 48 ? s_rec_n - o : 48;
+        char hx[48 * 2 + 1];
+        static const char d[] = "0123456789abcdef";
+        for (uint32_t i = 0; i < n; i++) { hx[i * 2] = d[s_rec[o + i] >> 4]; hx[i * 2 + 1] = d[s_rec[o + i] & 15]; }
+        hx[n * 2] = 0;
+        printf("RD %06lx %s\r\n", (unsigned long)o, hx);
+        if ((o / 48) % 16 == 15) sleep_ms(8);
+    }
+    printf("RECDUMP end\r\n");
+}
+static uint32_t acl_disc_cb(void *ctx) { (void)ctx; gap_disconnect(s_acl); return 0; }
+
+// SMP <hexaddr> <len<=128> <ms>: poll a BT-core RAM window as fast as possible; print one line per change (t_us, first/last changed byte)
+static void cmd_smp(const char *args) {
+    char *e = NULL;
+    unsigned long addr = strtoul(args, &e, 16);
+    int len = (int)strtol(e, &e, 10), ms = (int)strtol(e, &e, 10);
+    if (len < 4 || len > 128 || ms < 1 || ms > 2000) { printf("SMP usage <hexaddr> <4..128> <1..2000ms>\r\n"); return; }
+    static uint8_t a[128], b[128];
+    static uint32_t tt[256]; static uint8_t f0[256], f1[256];
+    int n = 0;
+    uint32_t t0 = time_us_32(), reads = 0;
+    if (bp_read(addr, len, a) != 0) { printf("SMP read fail\r\n"); return; }
+    while ((time_us_32() - t0) < (uint32_t)ms * 1000u && n < 256) {
+        if (bp_read(addr, len, b) != 0) continue;
+        reads++;
+        int lo = -1, hi = -1;
+        for (int i = 0; i < len; i++) if (a[i] != b[i]) { if (lo < 0) lo = i; hi = i; }
+        if (lo >= 0) { tt[n] = time_us_32() - t0; f0[n] = (uint8_t)lo; f1[n] = (uint8_t)hi; n++; memcpy(a, b, len); }
+    }
+    printf("SMP reads=%lu changes=%d\r\n", (unsigned long)reads, n);
+    for (int i = 0; i < n; i++) printf("SMPC %lu %u %u\r\n", (unsigned long)tt[i], f0[i], f1[i]);
+    printf("SMP done\r\n");
+}
+
+// TAP <ms>: PROOF-OF-LIFE mic capture straight from controller RAM (the decoded 120-byte/7.5 ms PCM frame
+// at BT-core 0x2186B0), polled over the backplane. Not a product path: shows the headset mic audio reaches the chip.
+static void cmd_tap(const char *args) {
+    int ms = atoi(args);
+    if (ms < 100 || ms > 12000) { printf("TAP usage <100..12000 ms>\r\n"); return; }
+    static uint8_t prev[120], cur[120], again[120];
+    s_rec_n = 0;
+    uint32_t frames = 0, torn = 0, reads = 0;
+    bp_read(0x217AEC, 120, prev);
+    uint32_t t0 = time_us_32();
+    while ((time_us_32() - t0) < (uint32_t)ms * 1000u && s_rec_n + 120 <= REC_MAX) {
+        if (bp_read(0x217AEC, 120, cur) != 0) continue;
+        reads++;
+        { int nd = 0; for (int i = 0; i < 120; i++) nd += cur[i] != prev[i]; if (nd < 60) continue; }  // partial rewrites are not new frames
+        if (bp_read(0x217AEC, 120, again) != 0) continue;
+        if (memcmp(cur, again, 120) != 0) { torn++; continue; }   // still being written
+        memcpy(s_rec + s_rec_n, again, 120); s_rec_n += 120; frames++;
+        memcpy(prev, again, 120);
+    }
+    printf("TAP done frames=%lu expected=%lu torn=%lu reads=%lu bytes=%lu\r\n", (unsigned long)frames,
+           (unsigned long)(ms * 2 / 15), (unsigned long)torn, (unsigned long)reads, (unsigned long)s_rec_n);
+}
+static void dispatch(const char *line);
 static void dispatch(const char *line) {
+    if (strncmp(line, "AUDIO ", 6) == 0 || strcmp(line, "AUDIO") == 0) { cmd_audio(line + (line[5] ? 6 : 5)); return; }
+    if (strcmp(line, "AUDIOOFF") == 0) { async_context_execute_sync(cyw43_arch_async_context(), audio_close_cb, NULL); return; }
+    if (strncmp(line, "REC ", 4) == 0) { cmd_rec(line + 4); return; }
+    if (strcmp(line, "RECDUMP") == 0) { cmd_recdump(); return; }
+    if (strncmp(line, "TXTONE ", 7) == 0) { s_tx_tone = atoi(line + 7) != 0; printf("TXTONE %d\r\n", (int)s_tx_tone); return; }
+    if (strncmp(line, "TXEN ", 5) == 0) { s_tx_en = atoi(line + 5) != 0; printf("TXEN %d\r\n", (int)s_tx_en); if (s_tx_en) async_context_execute_sync(cyw43_arch_async_context(), kick_cb, NULL); return; }
+    if (strcmp(line, "STAT") == 0) { printf("STAT slc=%d audio=%d sco=0x%04x codec=%d rx_pkts=%lu tx_pkts=%lu tx_err=%lu working=%d cs=%lu ncp=%lu\r\n", (int)s_slc_up, (int)s_audio_up, s_sco, s_audio_codec, (unsigned long)s_sco_pkts, (unsigned long)s_tx_pkts, (unsigned long)s_tx_err, (int)s_working, (unsigned long)s_cs_events, (unsigned long)s_ncp_total); return; }
+    if (strncmp(line, "TAP ", 4) == 0) { cmd_tap(line + 4); return; }
+    if (strncmp(line, "SMP ", 4) == 0) { cmd_smp(line + 4); return; }
+    if (strcmp(line, "ACLDOWN") == 0) { async_context_execute_sync(cyw43_arch_async_context(), acl_disc_cb, NULL); return; }
     if (strncmp(line, "SCOTX ", 6) == 0) { cmd_scotx(line + 6); return; }
     if (strcmp(line, "LIVE") == 0) { cmd_live(); return; }
     if (strncmp(line, "VSCS ", 5) == 0) { cmd_vscs(line + 5); return; }
@@ -1052,6 +1245,9 @@ int main(void) {
     gap_ssp_set_io_capability(SSP_IO_CAPABILITY_NO_INPUT_NO_OUTPUT);
     gap_ssp_set_authentication_requirement(SSP_IO_AUTHREQ_MITM_PROTECTION_NOT_REQUIRED_GENERAL_BONDING);
     gap_set_class_of_device(0x200408);
+    hci_dump_init(hci_dump_embedded_stdout_get_instance());
+    hci_dump_enable_packet_log(false);
+    hci_dump_enable_log_level(HCI_DUMP_LOG_LEVEL_INFO, 1);
     hci_power_control(HCI_POWER_ON);
 
     char line[LINE_MAX_LEN];
