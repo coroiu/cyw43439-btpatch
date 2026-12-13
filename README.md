@@ -2,7 +2,8 @@
 
 A small, reusable patch that makes **HFP (SCO/eSCO voice)** work on the Infineon
 **CYW43439** Bluetooth controller (Raspberry Pi RM2 module; e.g. the Pimoroni Pico
-Plus 2 W). The vendor firmware crashes on SCO audio setup
+Plus 2 W). **Target firmware: the BT blob shipped with pico-sdk 2.1.1** (BT-core ChipID `0x1545A9AF`); any other build is
+refused with `ERR_SIGNATURE` and left untouched. The vendor firmware crashes on SCO audio setup
 ([pico-sdk #1461](https://github.com/raspberrypi/pico-sdk/issues/1461)) and Infineon
 has no fix. This patches the controller firmware at runtime, over the SDIO backplane,
 with no vendor toolchain. License: Apache-2.0.
@@ -19,7 +20,7 @@ Two layers, both in the library:
    plain HCI SCO packets** (microphone and playback), with correct flow control, for **CVSD and
    transparent mSBC (wideband)**.
 
-Verified end to end on a Pimoroni Pico Plus 2 W against a Sony WH-1000XM3. CVSD: mic frames flow without
+**Proof so far is narrow: one headset (Sony WH-1000XM3), one SCO link, one board.** Verified end to end on a Pimoroni Pico Plus 2 W against that headset. CVSD: mic frames flow without
 loss, playback is pop-free by ear and its glitch counters read zero overflows. mSBC: BTstack's decoder
 saw 0 bad (PLC) frames over 20 s runs at exactly 133 frames/s with a tone being sent the other way, no
 controller reset (5 of 5 runs; 1 PLC frame in the longest set), the on-chip codec engine stays off. Not
@@ -47,13 +48,18 @@ target_link_libraries(your_target PRIVATE pico_cyw43_arch_threadsafe_background 
 `cyw43439_bt_sco` is an INTERFACE target: its sources compile inside *your* target, so `cyw43_ll.h` resolves
 from your own cyw43 link (the older STATIC `cyw43439_bt_sco_fix` target is still there for the portable core).
 
+(Use a Bluetooth-capable cyw43 arch such as `pico_cyw43_arch_threadsafe_background` with `pico_btstack_cyw43`; `pico_cyw43_arch_none`
+has no BT driver and will not link. BT-only apps without lwIP also need `add_compile_definitions(CYW43_LWIP=0)`.)
+A complete, buildable consumer (CMakeLists + `main.c`, tested with pico-sdk 2.1.1 via both `add_subdirectory` and
+`FetchContent`) is in `examples/minimal/`.
+
 or fetch it at configure time:
 
 ```cmake
 include(FetchContent)
 FetchContent_Declare(cyw43439_btpatch
     GIT_REPOSITORY https://github.com/coroiu/cyw43439-btpatch.git
-    GIT_TAG v0.3.0)
+    GIT_TAG v0.3.1)
 FetchContent_MakeAvailable(cyw43439_btpatch)
 target_link_libraries(your_target PRIVATE pico_cyw43_arch_threadsafe_background cyw43439_bt_sco)
 ```
@@ -71,6 +77,13 @@ cyw43439_bt_sco_apply_all_cyw43(&cyw43_state.cyw43_ll, CYW43439_SCO_POOL_DEFAULT
 For voice you also need BTstack's SCO-over-HCI settings (`ENABLE_SCO_OVER_HCI`, 120-byte host SCO
 buffers, voice setting `0x60` CVSD / `0x63` mSBC) and a packet pump driven by `HCI_EVENT_SCO_CAN_SEND_NOW`; see
 `SCO-OVER-HCI.md` and `firmware/` for a working reference.
+
+**Ordering contract.** Apply only after the BT firmware is loaded and running (BTstack `HCI_STATE_WORKING`) and before the
+first SCO link, from the cyw43 async context (inside `CYW43_THREAD_ENTER/EXIT` or a callback already on it; the wrappers take
+no lock). Re-apply after any BT-core reset (or call `cyw43439_bt_sco_poll_cyw43()` at ~1 Hz, which detects the reset,
+re-applies, clears the stats and optionally calls your callback). Applying while live is a no-op returning OK. Use
+`cyw43439_sco_fix_result_str()` for log text and `cyw43439_bt_sco_probe_cyw43()` to distinguish "unsupported firmware"
+from "not applied" / "applied". `CYW43439_BTPATCH_VERSION` and `cyw43439_btpatch_version()` give the version.
 
 The patch lives in BT-core RAM, so re-apply it after any BT-core reset or firmware
 re-download (applying again while it is live is a harmless no-op). The controller can reset itself
