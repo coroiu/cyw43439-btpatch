@@ -24,6 +24,8 @@ Two layers, both in the library:
 loss, playback is pop-free by ear and its glitch counters read zero overflows. mSBC: BTstack's decoder
 saw 0 bad (PLC) frames over 20 s runs at exactly 133 frames/s with a tone being sent the other way, no
 controller reset (5 of 5 runs; 1 PLC frame in the longest set), the on-chip codec engine stays off. Not
+supported: legacy SCO (HV3) links - some peers (e.g. a WH-1000XM4) accept only HV3 for CVSD; check `link_type` in
+`Synchronous_Connection_Complete` and drop such a link (mSBC works on that headset). Not
 verified: mSBC playback by ear, multiple simultaneous SCO links, other headsets, an intermittent
 controller reset seen once in 15 early CVSD runs. Details and limits in `SCO-OVER-HCI.md`.
 
@@ -61,7 +63,7 @@ or fetch it at configure time:
 include(FetchContent)
 FetchContent_Declare(cyw43439_btpatch
     GIT_REPOSITORY https://github.com/coroiu/cyw43439-btpatch.git
-    GIT_TAG v0.3.5)
+    GIT_TAG v0.3.6)
 FetchContent_MakeAvailable(cyw43439_btpatch)
 target_link_libraries(your_target PRIVATE pico_cyw43_arch_threadsafe_background cyw43439_bt_sco)
 ```

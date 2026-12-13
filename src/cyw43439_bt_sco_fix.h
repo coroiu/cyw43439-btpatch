@@ -47,8 +47,8 @@ extern "C" {
 /* Library version. Runtime getter: cyw43439_btpatch_version(). */
 #define CYW43439_BTPATCH_VERSION_MAJOR 0
 #define CYW43439_BTPATCH_VERSION_MINOR 3
-#define CYW43439_BTPATCH_VERSION_PATCH 5
-#define CYW43439_BTPATCH_VERSION       "0.3.5"
+#define CYW43439_BTPATCH_VERSION_PATCH 6
+#define CYW43439_BTPATCH_VERSION       "0.3.6"
 const char *cyw43439_btpatch_version(void);
 
 /*

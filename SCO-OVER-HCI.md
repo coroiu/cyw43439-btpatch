@@ -149,6 +149,15 @@ paced by `HCI_EVENT_SCO_CAN_SEND_NOW` (about 267 packets/s for full-rate playbac
 
 ## Not verified / known limits
 
+* **Legacy SCO (HV3, 30-byte packets, 3.75 ms) is NOT supported.** The hooks and their flow control are validated only for eSCO
+  with 60-byte packets (CVSD: 120 B PCM frames at 133 Hz; mSBC: 60 B frames at 133 Hz). A consumer measured a Sony WH-1000XM4 that rejects
+  every CVSD eSCO request (status 0x1e) and accepts only legacy HV3: there the host got ~3 TX credits then none, no mic frames, and
+  `tx_underrun` climbed ~270/s. The XM4 does work with mSBC (eSCO T2). Supporting HV3 would need the 30 B / 3.75 ms timing reverse-engineered
+  in the `prod`, `gate` and `tx` stubs and tested on such a link; that has not been done. **Detect it on the host side**, which
+  is reliable: `Synchronous_Connection_Complete` carries `link_type` (0x00 = SCO, 0x02 = eSCO) - if it is 0x00, drop the link (or fall
+  back to a codec/air-mode the peer accepts as eSCO, e.g. mSBC) instead of running audio over it. The library cannot flag it from
+  controller state yet (the ring-unit value for an HV3 link was not measured), so `read_stats` does not report it. Peers that accept
+  only HV3 for CVSD are therefore a known gap.
 * **One SCO link, channel 0.** The fill gate reads channel 0's TX ring; a second simultaneous SCO link
   is untested.
 * **Peers.** Only the WH-1000XM3 was exercised end to end (CVSD and transparent mSBC, single link). No second
