@@ -20,6 +20,9 @@ target_include_directories(btpatch_harness PRIVATE ${CMAKE_CURRENT_LIST_DIR}) # 
 if(BAKED_BLOB_DIR)
     target_include_directories(btpatch_harness BEFORE PRIVATE ${BAKED_BLOB_DIR})
 endif()
+if(BTPATCH_BAKE)
+    cyw43439_bt_sco_bake(btpatch_harness)   # build-time patch: the controller boots already patched
+endif()
 if(DEFINED BTPATCH_AUTOFIX)
     target_compile_definitions(btpatch_harness PRIVATE BTPATCH_AUTOFIX=${BTPATCH_AUTOFIX})
 endif()
