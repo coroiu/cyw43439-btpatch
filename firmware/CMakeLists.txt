@@ -5,7 +5,7 @@ project(btpatch_harness C CXX ASM)
 set(CMAKE_C_STANDARD 11)
 pico_sdk_init()
 
-# Global defines: BT only (no lwip), 48KB stack (cyw43 BT fw load overflowed 8-16KB in pico-link).
+# Global defines: BT only (no lwip), 48KB stack (cyw43 BT fw load overflowed 8-16KB).
 add_compile_definitions(
     CYW43_LWIP=0
     PICO_STACK_SIZE=0xC000
