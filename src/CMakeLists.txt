@@ -41,3 +41,7 @@ target_include_directories(cyw43439_bt_sco INTERFACE ${CMAKE_CURRENT_LIST_DIR})
 if (TARGET pico_cyw43_driver)
     target_link_libraries(cyw43439_bt_sco INTERFACE pico_cyw43_driver)   # cyw43_ll.h
 endif()
+
+# build-time alternative to the run-time apply: cyw43439_bt_sco_bake(<target>), see cmake/cyw43439_bt_sco_bake.cmake
+set(CYW43439_BTPATCH_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." CACHE INTERNAL "")
+include(${CMAKE_CURRENT_LIST_DIR}/../cmake/cyw43439_bt_sco_bake.cmake)

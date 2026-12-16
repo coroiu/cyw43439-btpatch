@@ -5,7 +5,7 @@ project(btpatch_harness C CXX ASM)
 set(CMAKE_C_STANDARD 11)
 pico_sdk_init()
 
-# Global defines: BT only (no lwip), 48KB stack (cyw43 BT fw load overflowed 8-16KB in an earlier project).
+# Global defines: BT only (no lwip), 48KB stack (cyw43 BT fw load overflowed 8-16KB).
 add_compile_definitions(
     CYW43_LWIP=0
     PICO_STACK_SIZE=0xC000
@@ -16,6 +16,16 @@ add_compile_definitions(
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../src cyw43439_bt_sco_fix_build)
 add_executable(btpatch_harness main.c sdk_patch_stubs.c)
 target_include_directories(btpatch_harness PRIVATE ${CMAKE_CURRENT_LIST_DIR}) # btstack_config.h
+# -DBAKED_BLOB_DIR=<dir with a patched cyw43_btfw_43439.h>: use the baked firmware blob instead of the SDK's
+if(BAKED_BLOB_DIR)
+    target_include_directories(btpatch_harness BEFORE PRIVATE ${BAKED_BLOB_DIR})
+endif()
+if(BTPATCH_BAKE)
+    cyw43439_bt_sco_bake(btpatch_harness)   # build-time patch: the controller boots already patched
+endif()
+if(DEFINED BTPATCH_AUTOFIX)
+    target_compile_definitions(btpatch_harness PRIVATE BTPATCH_AUTOFIX=${BTPATCH_AUTOFIX})
+endif()
 target_link_libraries(btpatch_harness PRIVATE
     pico_stdlib
     hardware_watchdog

@@ -48,7 +48,7 @@ extern "C" {
 #define CYW43439_BTPATCH_VERSION_MAJOR 0
 #define CYW43439_BTPATCH_VERSION_MINOR 3
 #define CYW43439_BTPATCH_VERSION_PATCH 6
-#define CYW43439_BTPATCH_VERSION       "0.3.6"
+#define CYW43439_BTPATCH_VERSION       "0.4.0"
 const char *cyw43439_btpatch_version(void);
 
 /*
