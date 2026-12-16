@@ -55,7 +55,7 @@ Both options use the same CMake target. `examples/minimal/` is a complete consum
 include(FetchContent)
 FetchContent_Declare(cyw43439_btpatch
     GIT_REPOSITORY https://github.com/coroiu/cyw43439-btpatch.git
-    GIT_TAG v0.3.6)
+    GIT_TAG v0.4.0)
 FetchContent_MakeAvailable(cyw43439_btpatch)
 ```
 
