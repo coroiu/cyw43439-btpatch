@@ -12,7 +12,7 @@ Needs a host C compiler, python3 and the arm-none-eabi binutils (as, ld, objcopy
 (`-DBTPATCH_BAKE=ON`). Hardware-verified on a Pimoroni Pico Plus 2 W, pico-sdk 2.1.1: after boot with **no** runtime
 apply, `cyw43439_bt_sco_probe()` reports APPLIED and `read_diag().hooks_mask == 0xBF`.
 
-## How it works (what we had to learn)
+## How it works
 
 * The blob is a list of `(len, addr, type, data)` records written straight into BT-core memory before the core starts.
 * Writes to the patchram **target/enable registers** (0x310000+) from the host at download time are lost: the ROM
@@ -31,8 +31,9 @@ apply, `cyw43439_bt_sco_probe()` reports APPLIED and `read_diag().hooks_mask == 
 
 ## Interaction with the runtime API
 
-`apply_*` sees the slots enabled and ours, and returns OK without touching them. `poll()` still detects a controller
-reset and re-applies at run time. Both methods can be used together.
+With a baked blob you do not need to call `apply_*` or `poll`. If you do, `apply_*` sees the hooks installed and returns OK without writing. The runtime API stays for anyone who does not bake.
+
+A real controller reset (tested by forcing one) stops HCI until the host re-initialises Bluetooth. The re-download brings the baked patch back (`hooks_mask` 0xBF) with no run-time call. `poll` cannot revive a stopped controller.
 
 ## Files
 
