@@ -155,11 +155,17 @@ paced by `HCI_EVENT_SCO_CAN_SEND_NOW` (about 267 packets/s for full-rate playbac
   eSCO link and records from the board as from any Bluetooth microphone. The board sent a 1 kHz tone, judged in the Mac's recording.
   CVSD (0x60) and mSBC (BTstack default 0x43), both eSCO, 60 B packets, Tesco 12.
   - mSBC, 20 minutes in one go: 0 resets, 0 false alarms, 0 TX overflows, 1 TX underrun (at the start), no lost or added time. 188 short
-    disturbances of about one packet each (0.1 % of the packets). They repeat with a 102.4 ms period, the usual Wi-Fi beacon interval, so
-    they look like interference. This version does not cause them: in alternating runs v0.4.0 had 46 in 200 s and this version 32.
+    disturbances of about one packet each (0.1 % of the packets). They repeat with a 102.4 ms period, the Wi-Fi beacon interval, and
+    are interference from a strong access point nearby: 30 per 100 s while the Mac used the Bluetooth channels under it, 4 while it
+    did not. This version does not cause them: in alternating runs v0.4.0 had 46 in 200 s and this version 32.
+  - The application can avoid most of them: scan for Wi-Fi networks while no voice runs and report the channels of the strong ones
+    as bad with `HCI_Set_AFH_Host_Channel_Classification`. The Mac follows within about 3 s. Alternating 100 s sections: 28, 37, 35
+    disturbances without the report, 4, 5, 1 with it; 20 minutes with it: 29 disturbances, 0 resets, 0 TX underruns. Keep the Wi-Fi
+    interface down while voice runs: as an idle client it caused 24 TX underruns in 100 s.
   - CVSD, 120 s: 0 resets, 0 TX overflows, 1 TX underrun (at the start), 7 short disturbances.
   - Build-time patch (`cmake/cyw43439_bt_sco_bake.cmake`), 60 s with each codec: 0 resets, `hooks_mask` 0xBF.
-  - The first second after the Mac opens the microphone can be broken up.
+  - In the first 300 ms after the Mac opens the microphone, and rarely later, the recording has runs of zeros of 2.5 to 35 ms. The
+    Mac adds them: they end on the boundary of its audio I/O block, whatever block size the recording program asks for.
 
 ## Not verified / known limits
 
