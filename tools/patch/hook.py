@@ -8,8 +8,11 @@ The asm file holds the STUB body only; `.set RET, <addr|1>` is up to the file. T
 arm-none-eabi toolchain in PATH and the harness running (BT_PID, default 0x0009)."""
 import argparse, os, subprocess, sys, tempfile, time, importlib.util
 here = os.path.dirname(os.path.abspath(__file__))
-spec = importlib.util.spec_from_file_location("dump", os.path.join(here, "..", "bt-backplane", "dump.py"))
-dump = importlib.util.module_from_spec(spec); spec.loader.exec_module(dump)
+
+def load_dump():   # only the live console needs it (and pyusb): assembling the stubs must work without either
+    spec = importlib.util.spec_from_file_location("dump", os.path.join(here, "..", "bt-backplane", "dump.py"))
+    dump = importlib.util.module_from_spec(spec); spec.loader.exec_module(dump)
+    return dump
 
 def assemble(asm, site, stub):
     d = tempfile.mkdtemp()
@@ -24,7 +27,7 @@ def assemble(asm, site, stub):
 
 class Con:
     def __init__(self):
-        self.l = dump.Link(pid=int(os.environ.get("BT_PID", "0x0009"), 0)); self.l.drain(0.3, 3)
+        self.l = load_dump().Link(pid=int(os.environ.get("BT_PID", "0x0009"), 0)); self.l.drain(0.3, 3)
     def cmd(self, c, wait=0.35):
         self.l.send(c); end = time.time() + wait; out = ""
         while time.time() < end: out += self.l.read_some(100).decode("ascii", "replace")
