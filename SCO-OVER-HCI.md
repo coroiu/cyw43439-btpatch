@@ -10,7 +10,7 @@ HFP link comes up (eSCO connection complete, headset connected) but
 
 `cyw43439_bt_sco_hci_apply()` fixes both with six more patchram hooks. After it, the host sends and
 receives ordinary HCI SCO packets (60 bytes, handle of the eSCO link), exactly as a standard
-controller would, for **CVSD (voice setting 0x60) and transparent mSBC (0x63)**.
+controller would, for **CVSD (voice setting 0x60) and transparent mSBC (0x63 or 0x43)**.
 
 ## What was wrong
 
@@ -27,8 +27,9 @@ controller would, for **CVSD (voice setting 0x60) and transparent mSBC (0x63)**.
 3. **Flow control.** BTstack uses explicit SCO flow control (Number_Of_Completed_Packets). The ROM
    completes about one packet per interval and tracks one packet length, which does not match a 2 x 60 B
    per 7.5 ms stream, so the host either starves or floods. The `gate` hook drops the ROM's own
-   completions for SCO handles and `prod` issues the credits itself: up to 2 per frame interval,
-   **only while the playback ring holds <= 240 bytes**. Without the fill gate the host's initial credit
+   completions for SCO handles and `prod` issues the credits itself: up to two frames' worth per interval
+   (4 packets for CVSD, 2 for mSBC), **only while the playback ring holds <= 240 bytes**. With a limit of one CVSD
+   frame per interval, exactly the consumption rate, a ring that once ran low could never fill up again. Without the fill gate the host's initial credit
    burst filled the 720-byte ring, every later push overflowed it and the ROM silently dropped the
    oldest samples (a click roughly every 100 ms). With it the fill stays in the 120-300 byte range.
 4. **Wideband (mSBC, transparent).** With transparent air coding the controller does no codec work at
@@ -110,8 +111,8 @@ if (cyw43439_bt_sco_poll_cyw43(&cyw43_state.cyw43_ll, CYW43439_SCO_POOL_DEFAULT)
 `poll` acts only after a successful apply in this boot; it returns `RECOVER_FAILED` (see `cyw43439_bt_sco_last_error()`) and
 retries on the next call if the re-apply failed. It cannot restore anything *else* a reset wiped (e.g. Infineon's own RAM patch
 if the whole firmware was lost; if the core came back unpatched by the vendor too, `probe` reports `UNSUPPORTED_FIRMWARE`).
-`poll` debounces: when the hooks look gone it re-reads once before declaring a reset, so a transient bad read (e.g. during SCO teardown) is
-counted in `glitches_filtered` instead of triggering a re-apply. For the last real recovery `read_diag` also gives `last_reset_hooks_seen`,
+`poll` debounces: it declares a reset only when the hooks look gone on five checks in a row, so a transient bad read is
+counted in `glitches_filtered` instead of triggering a re-apply. One confirmation is not enough: it gave a false reset after 7 minutes of audio. For the last real recovery `read_diag` also gives `last_reset_hooks_seen`,
 `last_reset_tx_active_before` (nonzero = playback was running) and `last_reset_polls_ok_before`, so a consumer can log what the loss looked like.
 `cyw43439_bt_sco_hci_read_diag_cyw43()` returns `hooks_mask` (which of the six hooks + bit 7 pool fix are installed),
 `resets_recovered`, and the flight-recorder words (0 unless the experimental stubs are in use, see below). After a reset the
@@ -124,7 +125,10 @@ patchram enable bitmap at `0x310204` reading 0). The vendor stack does not repor
 
 Host (BTstack) settings that go with it, as used by the harness in `firmware/btstack_config.h`:
 `ENABLE_SCO_OVER_HCI`, `HCI_HOST_SCO_PACKET_LEN 120`, `HCI_HOST_SCO_PACKET_NUM 3`,
-`MAX_NR_CONTROLLER_SCO_PACKETS 3`, `hci_set_sco_voice_setting(0x60)` (CVSD) / `0x63` (mSBC, which BTstack sets itself when it negotiates mSBC). The controller reports
+`hci_set_sco_voice_setting(0x60)` (CVSD). For mSBC BTstack picks the setting itself when it negotiates the codec: `0x63` with
+`ENABLE_BCM_PCM_WBS`, otherwise `0x43`. Set `MAX_NR_CONTROLLER_SCO_PACKETS` to 6. The value 3 in the harness is enough for mSBC, but it is
+only 180 bytes: CVSD needs 120 every 7.5 ms, so the ring still runs dry now and then (10 underruns in 60 s here, against 1, at the start, in 120 s
+with 6). Stay at or below 8: credits are issued up to a fill of 240 bytes, and 240 + 8 x 60 fills the 720-byte ring. The controller reports
 `sco_len=64, sco_num=10` (Read_Buffer_Size); send 60-byte packets, one per credit. Keep `hci_send_sco_packet_buffer`
 paced by `HCI_EVENT_SCO_CAN_SEND_NOW` (about 267 packets/s for full-rate playback).
 
@@ -147,6 +151,22 @@ paced by `HCI_EVENT_SCO_CAN_SEND_NOW` (about 267 packets/s for full-rate playbac
   tone was not judged by ear. Five consecutive 20 s runs from a fresh bring-up each: 0 resets, 0 TX overflows, 0 mic skips,
   PLC frames 0/0/1/0/0 (the single one is an air-level loss; the headset then left range, so no further runs).
 
+* **Headset role (HFP HF), a Mac as the other side.** Custom RP2354 + RM2 board, pico-sdk 2.1.1, macOS. The Mac opens the
+  eSCO link and records from the board as from any Bluetooth microphone. The board sent a 1 kHz tone, judged in the Mac's recording.
+  CVSD (0x60) and mSBC (BTstack default 0x43), both eSCO, 60 B packets, Tesco 12.
+  - mSBC, 20 minutes in one go: 0 resets, 0 false alarms, 0 TX overflows, 1 TX underrun (at the start), no lost or added time. 188 short
+    disturbances of about one packet each (0.1 % of the packets). They repeat with a 102.4 ms period, the Wi-Fi beacon interval, and
+    are interference from a strong access point nearby: 30 per 100 s while the Mac used the Bluetooth channels under it, 4 while it
+    did not. This version does not cause them: in alternating runs v0.4.0 had 46 in 200 s and this version 32.
+  - The application can avoid most of them: scan for Wi-Fi networks while no voice runs and report the channels of the strong ones
+    as bad with `HCI_Set_AFH_Host_Channel_Classification`. The Mac follows within about 3 s. Alternating 100 s sections: 28, 37, 35
+    disturbances without the report, 4, 5, 1 with it; 20 minutes with it: 29 disturbances, 0 resets, 0 TX underruns. Keep the Wi-Fi
+    interface down while voice runs: as an idle client it caused 24 TX underruns in 100 s.
+  - CVSD, 120 s: 0 resets, 0 TX overflows, 1 TX underrun (at the start), 7 short disturbances.
+  - Build-time patch (`cmake/cyw43439_bt_sco_bake.cmake`), 60 s with each codec: 0 resets, `hooks_mask` 0xBF.
+  - In the first 300 ms after the Mac opens the microphone, and rarely later, the recording has runs of zeros of 2.5 to 35 ms. The
+    Mac adds them: they end on the boundary of its audio I/O block, whatever block size the recording program asks for.
+
 ## Not verified / known limits
 
 * **Legacy SCO (HV3, 30-byte packets, 3.75 ms) is NOT supported.** The hooks and their flow control are validated only for eSCO
@@ -160,8 +180,8 @@ paced by `HCI_EVENT_SCO_CAN_SEND_NOW` (about 267 packets/s for full-rate playbac
   only HV3 for CVSD are therefore a known gap.
 * **One SCO link, channel 0.** The fill gate reads channel 0's TX ring; a second simultaneous SCO link
   is untested.
-* **Peers.** Only the WH-1000XM3 was exercised end to end (CVSD and transparent mSBC, single link). No second
-  headset has been tested, nor mSBC-to-CVSD fallback negotiation. A WF-1000XM4 pipelines its HFP AT commands,
+* **Peers.** Only the WH-1000XM3 (as the headset) and one Mac (as the computer) were exercised end to end (CVSD and transparent
+  mSBC, single link). No second headset has been tested, nor mSBC-to-CVSD fallback negotiation. A WF-1000XM4 pipelines its HFP AT commands,
   which BTstack's AG state machine does not handle (it repeats `OK` after `AT+BAC`); that is a BTstack
   issue, independent of this patch, and the SLC never completed in the test.
 * **Mic cleanliness by ear** was not assessed.

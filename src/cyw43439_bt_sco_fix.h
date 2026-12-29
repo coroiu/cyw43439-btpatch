@@ -189,6 +189,12 @@ bool cyw43439_bt_sco_hci_is_active_cyw43(void *cyw43_ll);
 void cyw43439_bt_sco_hci_read_stats_cyw43(void *cyw43_ll, cyw43439_sco_hci_stats_t *st);
 void cyw43439_bt_sco_hci_clear_stats_cyw43(void *cyw43_ll);
 
+/* Call when a SCO/eSCO link has ended (HCI Disconnection Complete for its handle) and none is up. The hooks cannot see a link
+ * end, so packets that were accepted but not yet credited stay counted and the next link would get Number_Of_Completed_Packets
+ * for packets it never sent (BTstack logs "more packet slots freed then sent"); they add up link after link. Two word writes. */
+void cyw43439_bt_sco_link_closed(cyw43439_bt_write32_fn write32, void *ctx);
+void cyw43439_bt_sco_link_closed_cyw43(void *cyw43_ll);
+
 /* ---- Read-only state probe (no writes): tells "unsupported firmware" apart from "not applied" / "applied". ---- */
 typedef enum {
     CYW43439_SCO_STATE_UNSUPPORTED_FIRMWARE = 0, /* hook-site signature mismatch: not the pico-sdk 2.1.1 BT firmware; apply is a no-op error */
@@ -235,9 +241,9 @@ typedef struct {
     uint32_t hooks_mask;
     uint32_t flight_prod_stage, flight_tx_stage, flight_prod_heartbeat;
     uint32_t resets_recovered;   /* same as cyw43439_bt_sco_reset_count() */
-    /* Recovery record, to tell a real crash from a false positive. poll() re-reads once before declaring a reset, so a single
-     * transient bad read is filtered (counted in glitches_filtered) and never re-applies. For the last REAL recovery: */
-    uint32_t glitches_filtered;           /* transient bad reads that cleared on the immediate re-read */
+    /* Recovery record, to tell a real crash from a false positive. poll() declares a reset only when the hooks look gone on
+     * several checks in a row, so transient bad reads are filtered (counted in glitches_filtered). For the last REAL recovery: */
+    uint32_t glitches_filtered;           /* transient bad reads that cleared when the hooks were checked again */
     uint32_t last_reset_hooks_seen;       /* hooks_mask observed at detection (0 = whole patch gone = core restart; partial = odd) */
     uint32_t last_reset_tx_active_before; /* controller's TX-active flag at the last healthy poll before the loss (nonzero = SCO playback was running) */
     uint32_t last_reset_polls_ok_before;  /* consecutive healthy polls before the loss (how long it was stable) */

@@ -12,7 +12,7 @@ Target: the BT firmware that ships with **pico-sdk 2.1.1**. On any other firmwar
 - CVSD and transparent mSBC (wideband).
 - No controller reset in the runs we did (details in `SCO-OVER-HCI.md`).
 
-Verified on a Pimoroni Pico Plus 2 W with a Sony WH-1000XM3 and a WF-1000XM4. That is a narrow test: two headsets, one board, one SCO link at a time.
+Verified on a Pimoroni Pico Plus 2 W with a Sony WH-1000XM3 and a WF-1000XM4 (this chip is the phone side, HFP AG), and on a custom RP2354 + RM2 board with a Mac (this chip is the headset, HFP HF, so the Mac gets a Bluetooth microphone). That is a narrow test: two headsets, one computer, two boards, one SCO link at a time.
 
 **Not supported or not tested**
 
@@ -63,7 +63,7 @@ Use a Bluetooth-capable arch such as `pico_cyw43_arch_threadsafe_background` wit
 
 ## Use it for voice
 
-The patch fixes the controller. Your application still needs BTstack's SCO-over-HCI settings (`ENABLE_SCO_OVER_HCI`, 120-byte host SCO buffers, voice setting `0x60` for CVSD or `0x63` for mSBC) and a packet pump driven by `HCI_EVENT_SCO_CAN_SEND_NOW`. `SCO-OVER-HCI.md` explains this, and `firmware/` is a working reference.
+The patch fixes the controller. Your application still needs BTstack's SCO-over-HCI settings (`ENABLE_SCO_OVER_HCI`, 120-byte host SCO buffers, voice setting `0x60` for CVSD or `0x63`/`0x43` for mSBC, `MAX_NR_CONTROLLER_SCO_PACKETS 6`) and a packet pump driven by `HCI_EVENT_SCO_CAN_SEND_NOW`. `SCO-OVER-HCI.md` explains this, and `firmware/` is a working reference.
 
 ## Check that it is active
 

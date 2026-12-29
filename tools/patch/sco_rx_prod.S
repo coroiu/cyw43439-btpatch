@@ -101,20 +101,23 @@
   lsl.w r3, ip, #1        @ keep the ring shallow: no credits while it holds more than 2 intervals
   cmp r2, r3
   bhi.w 9f
-  ldr r0, =0xd6c00       @ NCP credits for host SCO packets consumed this interval (<= 2)
+  ldr r0, =0xd6c00       @ NCP credits for host SCO packets consumed this interval
   ldr r1, [r0]
-  cmp r1, #0
+  cmp r1, #0              @ while a link is up only this hook lowers the counter, so this check needs no lock
   beq.w 9f
-  cmp r1, #2              @ credits for the host's packets, paced by this 133 Hz consumption clock
-  it hi
-  movhi r1, #2
+  ldr ip, =0x45ef
+  blx ip                  @ irq off, before the read-modify-write: the tx hook (another task) raises the counter
+  mov fp, r0
+  ldr r0, =0xd6c00
   ldr r2, [r0]
+  mov r1, r2
+  lsl.w r3, sl, #1        @ at most two frames' worth per interval (CVSD 4 packets, mSBC 2): paced by this 133 Hz consumption
+  cmp r1, r3              @ clock, but faster than it, or a ring that once ran low could never fill up again
+  it hi
+  movhi r1, r3
   subs r2, r2, r1
   str r2, [r0]
   str r1, [r0, #4]        @ n
-  ldr ip, =0x45ef
-  blx ip                  @ irq off
-  mov fp, r0
   mov r0, r7
   ldr r1, =0xd6c04
   ldr r1, [r1]
