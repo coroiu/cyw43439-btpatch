@@ -63,13 +63,22 @@ static int verify_patch(cyw43439_bt_read32_fn rd, void *ctx, const sco_hci_patch
     return 1;
 }
 
-static int hooks_enabled(cyw43439_bt_read32_fn rd, void *ctx) {   /* cheap liveness: every hook still points at our stub and is enabled */
+static int hooks_enabled_once(cyw43439_bt_read32_fn rd, void *ctx) {   /* cheap liveness: every hook still points at our stub and is enabled */
     for (uint32_t i = 0; i < SCO_HCI_NPATCHES; i++) {
         const sco_hci_patch_t *p = &sco_hci_patches[i];
         if (rd(ctx, PR_VALUE + 4u * p->slot) != p->hook_word || rd(ctx, PR_TARGET + 4u * p->slot) != (p->site >> 2) ||
             !(rd(ctx, PR_ENABLE + 4u * (p->slot / 32u)) & (1u << (p->slot % 32u)))) return 0;
     }
     return 1;
+}
+
+/* Losing the hooks is permanent until someone re-applies them, a bad read is not: believe "gone" only when it repeats.
+ * One confirmation is not enough: with a few percent of bad checks, two in a row turn up within minutes of audio. */
+#define GONE_CHECKS 5
+static int hooks_enabled(cyw43439_bt_read32_fn rd, void *ctx) {
+    for (int i = 0; i < GONE_CHECKS; i++)
+        if (hooks_enabled_once(rd, ctx)) return 1;
+    return 0;
 }
 
 bool cyw43439_bt_sco_hci_is_active(cyw43439_bt_read32_fn read32, void *ctx) { return hooks_enabled(read32, ctx) != 0; }
@@ -166,14 +175,13 @@ cyw43439_sco_poll_t cyw43439_bt_sco_poll(cyw43439_bt_read32_fn read32, cyw43439_
     if (!s_armed) return CYW43439_SCO_POLL_NONE;
     if (!cyw43439_bt_sco_core_ready(read32, ctx)) { if (s_notready_logged++ == 0) cyw43439_bt_sco_logv("poll: core not ready"); return CYW43439_SCO_POLL_NOT_READY; }
     s_notready_logged = 0;
-    if (hooks_enabled(read32, ctx)) {                            /* healthy: remember the state just before a possible loss */
+    bool glitch = !hooks_enabled_once(read32, ctx);
+    if (glitch && hooks_enabled(read32, ctx)) { s_glitches_filtered++; return CYW43439_SCO_POLL_NONE; }   /* bad read, not a reset: the host must not drop a live call */
+    if (!glitch) {                                               /* healthy: remember the state just before a possible loss */
         s_prev_tx_active = read32(ctx, SCRATCH + 0x20u);
         s_prev_polls_ok++;
         return CYW43439_SCO_POLL_NONE;
     }
-    /* Debounce: a single failed read (transient backplane glitch, mid-teardown read) must not trigger a re-apply. Look again;
-     * a real reset is persistent (patchram stays wiped), a glitch is not. */
-    if (hooks_enabled(read32, ctx)) { s_glitches_filtered++; return CYW43439_SCO_POLL_NONE; }
     {   /* record what we saw at the moment of detection (consumer-visible via read_diag) */
         uint32_t m = 0;
         for (uint32_t i = 0; i < SCO_HCI_NPATCHES; i++) {

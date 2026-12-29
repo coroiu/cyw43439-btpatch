@@ -110,8 +110,8 @@ if (cyw43439_bt_sco_poll_cyw43(&cyw43_state.cyw43_ll, CYW43439_SCO_POOL_DEFAULT)
 `poll` acts only after a successful apply in this boot; it returns `RECOVER_FAILED` (see `cyw43439_bt_sco_last_error()`) and
 retries on the next call if the re-apply failed. It cannot restore anything *else* a reset wiped (e.g. Infineon's own RAM patch
 if the whole firmware was lost; if the core came back unpatched by the vendor too, `probe` reports `UNSUPPORTED_FIRMWARE`).
-`poll` debounces: when the hooks look gone it re-reads once before declaring a reset, so a transient bad read (e.g. during SCO teardown) is
-counted in `glitches_filtered` instead of triggering a re-apply. For the last real recovery `read_diag` also gives `last_reset_hooks_seen`,
+`poll` debounces: it declares a reset only when the hooks look gone on five checks in a row, so a transient bad read is
+counted in `glitches_filtered` instead of triggering a re-apply. One confirmation is not enough: it gave a false reset after 7 minutes of audio. For the last real recovery `read_diag` also gives `last_reset_hooks_seen`,
 `last_reset_tx_active_before` (nonzero = playback was running) and `last_reset_polls_ok_before`, so a consumer can log what the loss looked like.
 `cyw43439_bt_sco_hci_read_diag_cyw43()` returns `hooks_mask` (which of the six hooks + bit 7 pool fix are installed),
 `resets_recovered`, and the flight-recorder words (0 unless the experimental stubs are in use, see below). After a reset the

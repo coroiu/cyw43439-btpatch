@@ -25,7 +25,9 @@ While HCI is powered off, or before the first `HCI_STATE_WORKING`, the BT window
 
 ## poll
 
-`cyw43439_bt_sco_poll_cyw43()` costs 18 backplane reads and no writes, and is safe during A2DP or idle. When it sees the hooks gone it re-applies them, clears the stats and calls your reset callback. It returns `RESET_RECOVERED` in that case.
+`cyw43439_bt_sco_poll_cyw43()` checks 18 backplane words, writes nothing, and is safe during A2DP or idle. When it sees the hooks gone on five checks in a row it re-applies them, clears the stats and calls your reset callback. It returns `RESET_RECOVERED` in that case.
+
+A backplane read now and then returns the value of the *previous* read, without a bus error (26 of 60 000 reads on our board, more often while voice runs, never twice in a row at one address). The cyw43 binding therefore reads every word until two reads agree. If you bring your own accessors for the portable core, do the same: otherwise `poll` can report a reset that did not happen, and a consumer that reacts by dropping the link cuts a healthy call.
 
 Re-applying only helps while the controller still answers. See "If the controller resets" in the README.
 

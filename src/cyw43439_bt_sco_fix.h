@@ -235,9 +235,9 @@ typedef struct {
     uint32_t hooks_mask;
     uint32_t flight_prod_stage, flight_tx_stage, flight_prod_heartbeat;
     uint32_t resets_recovered;   /* same as cyw43439_bt_sco_reset_count() */
-    /* Recovery record, to tell a real crash from a false positive. poll() re-reads once before declaring a reset, so a single
-     * transient bad read is filtered (counted in glitches_filtered) and never re-applies. For the last REAL recovery: */
-    uint32_t glitches_filtered;           /* transient bad reads that cleared on the immediate re-read */
+    /* Recovery record, to tell a real crash from a false positive. poll() declares a reset only when the hooks look gone on
+     * several checks in a row, so transient bad reads are filtered (counted in glitches_filtered). For the last REAL recovery: */
+    uint32_t glitches_filtered;           /* transient bad reads that cleared when the hooks were checked again */
     uint32_t last_reset_hooks_seen;       /* hooks_mask observed at detection (0 = whole patch gone = core restart; partial = odd) */
     uint32_t last_reset_tx_active_before; /* controller's TX-active flag at the last healthy poll before the loss (nonzero = SCO playback was running) */
     uint32_t last_reset_polls_ok_before;  /* consecutive healthy polls before the loss (how long it was stable) */

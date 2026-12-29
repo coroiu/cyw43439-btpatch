@@ -25,12 +25,28 @@
 /* The BT core's memory appears on the SDIO backplane at this window base. */
 #define CYW43439_BT_WINDOW_BASE 0x19000000u
 
-static uint32_t bt_read32(void *ctx, uint32_t bt_addr) {
+/* One 4-byte read. Returns false when the bus reports an error. */
+static bool bt_read_once(void *ctx, uint32_t bt_addr, uint32_t *value) {
     uint8_t b[4] = {0, 0, 0, 0};
-    (void)cyw43_ll_read_backplane_mem((cyw43_ll_t *)ctx,
-                                      CYW43439_BT_WINDOW_BASE + bt_addr, 4, b);
-    return (uint32_t)b[0] | ((uint32_t)b[1] << 8) |
-           ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
+    if (cyw43_ll_read_backplane_mem((cyw43_ll_t *)ctx, CYW43439_BT_WINDOW_BASE + bt_addr, 4, b) != 0) return false;
+    *value = (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
+    return true;
+}
+
+/* A single backplane read now and then returns a wrong word while the BT core is busy, without any bus error. One such read
+ * is enough to report a healthy patch as lost, or to be written back when a slot is enabled (read-modify-write). So read
+ * until two consecutive reads agree. A word that changes on every read (none we use) falls through with the last value. */
+#define BT_READ_TRIES 8
+static uint32_t bt_read32(void *ctx, uint32_t bt_addr) {
+    uint32_t value = 0, last = 0;
+    bool have_last = false;
+    for (int i = 0; i < BT_READ_TRIES; i++) {
+        if (!bt_read_once(ctx, bt_addr, &value)) continue;
+        if (have_last && value == last) return value;
+        last = value;
+        have_last = true;
+    }
+    return last;
 }
 
 static void bt_write32(void *ctx, uint32_t bt_addr, uint32_t value) {
