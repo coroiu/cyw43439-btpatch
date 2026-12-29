@@ -31,4 +31,7 @@ int main(void){
  /* transient bad reads are not a reset, even several checks in a row; a lasting loss is */
  for(int n=1;n<=4;n++){ bad=n; CK(cyw43439_bt_sco_poll(rd,wr,0,CYW43439_SCO_POOL_DEFAULT)==CYW43439_SCO_POLL_NONE); bad=n; CK(cyw43439_bt_sco_hci_is_active(rd,0)); }
  cyw43439_bt_sco_hci_read_diag(rd,0,&d); CK(cyw43439_bt_sco_reset_count()==1 && d.glitches_filtered==4);
+ /* link closed: no credits left for the next link */
+ mem[0xD6C00/4]=5; mem[0xD6C20/4]=1; mem[0xD6C14/4]=7; cyw43439_bt_sco_link_closed(wr,0);
+ CK(mem[0xD6C00/4]==0 && mem[0xD6C20/4]==0 && mem[0xD6C14/4]==7);
  printf(fails?"FAILED\n":"ALL OK\n"); return fails; }

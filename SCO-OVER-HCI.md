@@ -27,8 +27,9 @@ controller would, for **CVSD (voice setting 0x60) and transparent mSBC (0x63)**.
 3. **Flow control.** BTstack uses explicit SCO flow control (Number_Of_Completed_Packets). The ROM
    completes about one packet per interval and tracks one packet length, which does not match a 2 x 60 B
    per 7.5 ms stream, so the host either starves or floods. The `gate` hook drops the ROM's own
-   completions for SCO handles and `prod` issues the credits itself: up to 2 per frame interval,
-   **only while the playback ring holds <= 240 bytes**. Without the fill gate the host's initial credit
+   completions for SCO handles and `prod` issues the credits itself: up to two frames' worth per interval
+   (4 packets for CVSD, 2 for mSBC), **only while the playback ring holds <= 240 bytes**. With a limit of one CVSD
+   frame per interval, exactly the consumption rate, a ring that once ran low could never fill up again. Without the fill gate the host's initial credit
    burst filled the 720-byte ring, every later push overflowed it and the ROM silently dropped the
    oldest samples (a click roughly every 100 ms). With it the fill stays in the 120-300 byte range.
 4. **Wideband (mSBC, transparent).** With transparent air coding the controller does no codec work at
@@ -124,7 +125,10 @@ patchram enable bitmap at `0x310204` reading 0). The vendor stack does not repor
 
 Host (BTstack) settings that go with it, as used by the harness in `firmware/btstack_config.h`:
 `ENABLE_SCO_OVER_HCI`, `HCI_HOST_SCO_PACKET_LEN 120`, `HCI_HOST_SCO_PACKET_NUM 3`,
-`MAX_NR_CONTROLLER_SCO_PACKETS 3`, `hci_set_sco_voice_setting(0x60)` (CVSD) / `0x63` (mSBC, which BTstack sets itself when it negotiates mSBC). The controller reports
+`hci_set_sco_voice_setting(0x60)` (CVSD). For mSBC BTstack picks the setting itself when it negotiates the codec: `0x63` with
+`ENABLE_BCM_PCM_WBS`, otherwise `0x43`. Set `MAX_NR_CONTROLLER_SCO_PACKETS` to 6. The value 3 in the harness is enough for mSBC, but it is
+only 180 bytes: CVSD needs 120 every 7.5 ms, so the ring still runs dry now and then (10 underruns in 60 s here, against 1, at the start, in 120 s
+with 6). Stay at or below 8: credits are issued up to a fill of 240 bytes, and 240 + 8 x 60 fills the 720-byte ring. The controller reports
 `sco_len=64, sco_num=10` (Read_Buffer_Size); send 60-byte packets, one per credit. Keep `hci_send_sco_packet_buffer`
 paced by `HCI_EVENT_SCO_CAN_SEND_NOW` (about 267 packets/s for full-rate playback).
 

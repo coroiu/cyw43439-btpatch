@@ -78,12 +78,15 @@
   blx ip
 8:
   ldr r0, =0xd6c00       @ accepted-packet counter, drained by the 133 Hz producer as NCP credits
+  mrs r2, primask         @ the producer runs in another task: without this a lost update would lose or invent a credit
+  cpsid i
   ldr r1, [r0]
   adds r1, #1
   cmp r1, #16
   it hi
   movhi r1, #16
   str r1, [r0]
+  msr primask, r2
 9:
   cbz r6, 6f
   ldr ip, =0x5fbc1

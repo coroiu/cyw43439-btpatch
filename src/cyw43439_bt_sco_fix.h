@@ -189,6 +189,12 @@ bool cyw43439_bt_sco_hci_is_active_cyw43(void *cyw43_ll);
 void cyw43439_bt_sco_hci_read_stats_cyw43(void *cyw43_ll, cyw43439_sco_hci_stats_t *st);
 void cyw43439_bt_sco_hci_clear_stats_cyw43(void *cyw43_ll);
 
+/* Call when a SCO/eSCO link has ended (HCI Disconnection Complete for its handle) and none is up. The hooks cannot see a link
+ * end, so packets that were accepted but not yet credited stay counted and the next link would get Number_Of_Completed_Packets
+ * for packets it never sent (BTstack logs "more packet slots freed then sent"); they add up link after link. Two word writes. */
+void cyw43439_bt_sco_link_closed(cyw43439_bt_write32_fn write32, void *ctx);
+void cyw43439_bt_sco_link_closed_cyw43(void *cyw43_ll);
+
 /* ---- Read-only state probe (no writes): tells "unsupported firmware" apart from "not applied" / "applied". ---- */
 typedef enum {
     CYW43439_SCO_STATE_UNSUPPORTED_FIRMWARE = 0, /* hook-site signature mismatch: not the pico-sdk 2.1.1 BT firmware; apply is a no-op error */

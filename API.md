@@ -31,6 +31,10 @@ A backplane read now and then returns the value of the *previous* read, without 
 
 Re-applying only helps while the controller still answers. See "If the controller resets" in the README.
 
+## When a voice link ends
+
+Call `cyw43439_bt_sco_link_closed_cyw43()` when a SCO/eSCO link has ended and no other is up. The hooks cannot see that the link is gone. Packets the controller took but had not credited yet would otherwise be credited on the next link, and they add up (BTstack logs "more packet slots freed then sent").
+
 ## Diagnostics
 
 - `cyw43439_bt_sco_hci_read_diag_cyw43()`: `hooks_mask` (healthy value `0xBF`).

@@ -97,6 +97,11 @@ void cyw43439_bt_sco_hci_clear_stats(cyw43439_bt_write32_fn write32, void *ctx) 
     for (uint32_t o = 0x10u; o <= 0x1Cu; o += 4u) write32(ctx, SCRATCH + o, 0);
 }
 
+void cyw43439_bt_sco_link_closed(cyw43439_bt_write32_fn write32, void *ctx) {
+    write32(ctx, SCRATCH + 0x00u, 0);     /* packets accepted but not credited: the host already took them back with the link */
+    write32(ctx, SCRATCH + 0x20u, 0);     /* TX active: the next link counts underruns only once its own audio has started */
+}
+
 cyw43439_sco_fix_result_t cyw43439_bt_sco_hci_apply(cyw43439_bt_read32_fn read32, cyw43439_bt_write32_fn write32, void *ctx) {
     if (!cyw43439_bt_sco_core_ready(read32, ctx)) { cyw43439_bt_sco_log("core not ready (BT not up)"); return CYW43439_SCO_FIX_ERR_NOT_READY; }
     {   /* already fully installed (re-apply while live): leave the running hooks and their state untouched */
