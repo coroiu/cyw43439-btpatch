@@ -10,7 +10,7 @@ HFP link comes up (eSCO connection complete, headset connected) but
 
 `cyw43439_bt_sco_hci_apply()` fixes both with six more patchram hooks. After it, the host sends and
 receives ordinary HCI SCO packets (60 bytes, handle of the eSCO link), exactly as a standard
-controller would, for **CVSD (voice setting 0x60) and transparent mSBC (0x63)**.
+controller would, for **CVSD (voice setting 0x60) and transparent mSBC (0x63 or 0x43)**.
 
 ## What was wrong
 
@@ -151,6 +151,16 @@ paced by `HCI_EVENT_SCO_CAN_SEND_NOW` (about 267 packets/s for full-rate playbac
   tone was not judged by ear. Five consecutive 20 s runs from a fresh bring-up each: 0 resets, 0 TX overflows, 0 mic skips,
   PLC frames 0/0/1/0/0 (the single one is an air-level loss; the headset then left range, so no further runs).
 
+* **Headset role (HFP HF), a Mac as the other side.** Custom RP2354 + RM2 board, pico-sdk 2.1.1, macOS. The Mac opens the
+  eSCO link and records from the board as from any Bluetooth microphone. The board sent a 1 kHz tone, judged in the Mac's recording.
+  CVSD (0x60) and mSBC (BTstack default 0x43), both eSCO, 60 B packets, Tesco 12.
+  - mSBC, 20 minutes in one go: 0 resets, 0 false alarms, 0 TX overflows, 1 TX underrun (at the start), no lost or added time. 188 short
+    disturbances of about one packet each (0.1 % of the packets). They repeat with a 102.4 ms period, the usual Wi-Fi beacon interval, so
+    they look like interference. This version does not cause them: in alternating runs v0.4.0 had 46 in 200 s and this version 32.
+  - CVSD, 120 s: 0 resets, 0 TX overflows, 1 TX underrun (at the start), 7 short disturbances.
+  - Build-time patch (`cmake/cyw43439_bt_sco_bake.cmake`), 60 s with each codec: 0 resets, `hooks_mask` 0xBF.
+  - The first second after the Mac opens the microphone can be broken up.
+
 ## Not verified / known limits
 
 * **Legacy SCO (HV3, 30-byte packets, 3.75 ms) is NOT supported.** The hooks and their flow control are validated only for eSCO
@@ -164,8 +174,8 @@ paced by `HCI_EVENT_SCO_CAN_SEND_NOW` (about 267 packets/s for full-rate playbac
   only HV3 for CVSD are therefore a known gap.
 * **One SCO link, channel 0.** The fill gate reads channel 0's TX ring; a second simultaneous SCO link
   is untested.
-* **Peers.** Only the WH-1000XM3 was exercised end to end (CVSD and transparent mSBC, single link). No second
-  headset has been tested, nor mSBC-to-CVSD fallback negotiation. A WF-1000XM4 pipelines its HFP AT commands,
+* **Peers.** Only the WH-1000XM3 (as the headset) and one Mac (as the computer) were exercised end to end (CVSD and transparent
+  mSBC, single link). No second headset has been tested, nor mSBC-to-CVSD fallback negotiation. A WF-1000XM4 pipelines its HFP AT commands,
   which BTstack's AG state machine does not handle (it repeats `OK` after `AT+BAC`); that is a BTstack
   issue, independent of this patch, and the SLC never completed in the test.
 * **Mic cleanliness by ear** was not assessed.
